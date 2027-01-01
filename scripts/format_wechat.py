@@ -47,6 +47,26 @@ def render_container(kind,lines):
             parts.append(f'<p style="margin:8px 0 2px;font-size:14px;color:{INDIGO};">{esc(label)} <span style="color:{GREY};font-size:12px;">{esc(note)}</span></p>'
                          f'<section style="background:#ece7da;border-radius:6px;height:12px;"><section style="background:{RED};border-radius:6px;height:12px;width:{pct}%;"></section></section>')
         return card("".join(parts))
+    if kind=="converge":
+        # lines: 标签|文字 ... 最后一行 =|眉题|结论 -> 左列输入箭头汇聚到右侧结论卡
+        items=[]; eyebrow=""; concl=""
+        for l in lines:
+            seg=[s.strip() for s in l.split("|")]
+            if seg[0]=="=": eyebrow,concl=(seg+["",""]) [1:3]
+            else: items.append((seg[0],seg[1] if len(seg)>1 else ""))
+        rows=""
+        for i,(q,txt) in enumerate(items):
+            right=""
+            if i==0:
+                right=(f'<td rowspan="{len(items)}" style="width:30%;vertical-align:middle;padding-left:4px;">'
+                       f'<section style="background:{INDIGO};border-radius:12px;padding:18px 12px;text-align:center;">'
+                       f'<p style="margin:0 0 6px;color:#c9a86a;font-size:12px;letter-spacing:2px;">{esc(eyebrow)}</p>'
+                       f'<p style="margin:0;color:{CREAM};font-family:{SERIF};font-size:17px;line-height:1.7;">{esc(concl)}</p>'
+                       f'</section></td>')
+            rows+=(f'<tr><td style="width:62%;padding:7px 0;font-size:14px;line-height:1.65;color:#333;">'
+                   f'<span style="color:{RED};font-weight:bold;">{esc(q)}</span>　{esc(txt)}</td>'
+                   f'<td style="width:8%;text-align:center;color:{RED};font-size:16px;">→</td>{right}</tr>')
+        return card(f'<table style="width:100%;border-collapse:collapse;">{rows}</table>')
     return card("".join(f'<p style="margin:0 0 8px;">{esc(l)}</p>' for l in lines))
 
 def convert(md):
