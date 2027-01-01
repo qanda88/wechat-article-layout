@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Markdown -> WeChat-compatible inline-styled HTML. Local only, no network."""
+import argparse, html, re, sys
+from pathlib import Path
+
+INDIGO="#1e2a4a"; RED="#c0392b"; CREAM="#f7f3ea"; GREY="#5b6472"; BODY="#3f3f3f"
+SERIF="'Songti SC',STSong,SimSun,serif"
+SANS="'PingFang SC','Microsoft YaHei',sans-serif"
+
+def esc(t):
+    t=html.escape(t)
+    t=re.sub(r'\*\*(.+?)\*\*',r'<strong style="color:%s;">\1</strong>'%INDIGO,t)
+    return t
+
+def card(inner,bg=CREAM):
+    return f'<section style="background:{bg};border-radius:14px;padding:16px 18px;margin:14px 0;">{inner}</section>'
+
+def render_table(rows):
+    trs=""
+    for i,r in enumerate(rows):
+        cells="".join(
+            f'<td style="padding:8px 10px;font-size:14px;line-height:1.6;'
+            f'{"font-weight:bold;color:%s;"%INDIGO if i==0 else "color:#333;"}'
+            f'border-bottom:1px solid #e8e2d4;">{esc(c)}</td>' for c in r)
+        trs+=f"<tr>{cells}</tr>"
+    return card(f'<table style="width:100%;border-collapse:collapse;background:#fff;border-radius:10px;">{trs}</table>',"#fbf9f4")
+
+def render_container(kind,lines):
+    if kind=="formula":
+        body="".join(f'<p style="text-align:center;font-family:{SERIF};font-size:20px;color:{INDIGO};margin:4px 0;">{esc(l)}</p>' for l in lines)
+        return card(body)
+    if kind=="quote":
+        body="".join(f'<p style="margin:0 0 8px;font-family:{SERIF};font-size:17px;line-height:1.9;color:{INDIGO};">{esc(l)}</p>' for l in lines)
+        return f'<section style="border-left:3px solid {RED};background:#fbf9f4;padding:14px 18px;margin:16px 0;">{body}</section>'
+    if kind=="steps":
+        parts=[]
+        for i,l in enumerate(lines):
+            if i: parts.append(f'<p style="text-align:center;color:{RED};margin:2px 0;">↓</p>')
+            parts.append(f'<p style="margin:4px 0;font-size:15px;"><span style="color:{RED};font-weight:bold;">{i+1}</span>　{esc(l)}</p>')
+        return card("".join(parts))
+    if kind=="bars":
+        parts=[f'<p style="font-weight:bold;color:{INDIGO};margin:0 0 6px;">定性示意（非数据）</p>']
+        for l in lines:
+            seg=[s.strip() for s in l.split("|")]
+            label,pct,note=(seg+["","50",""])[:3]
+            pct=max(0,min(100,int(pct))) if pct.isdigit() else 50
+            parts.append(f'<p style="margin:8px 0 2px;font-size:14px;color:{INDIGO};">{esc(label)} <span style="color:{GREY};font-size:12px;">{esc(note)}</span></p>'
+                         f'<section style="background:#ece7da;border-radius:6px;height:12px;"><section style="background:{RED};border-radius:6px;height:12px;width:{pct}%;"></section></section>')
+        return card("".join(parts))
+    return card("".join(f'<p style="margin:0 0 8px;">{esc(l)}</p>' for l in lines))
+
+def convert(md):
+    lines=md.splitlines(); out=[]; i=0
+    out.append(f'<section style="max-width:677px;margin:0 auto;padding:8px 4px;font-family:{SANS};color:{BODY};line-height:1.85;font-size:16px;letter-spacing:0.5px;">')
+    while i<len(lines):
+        ln=lines[i].strip(); i+=1
+        if not ln: continue
+        if ln.startswith(":::"):
+            kind=ln[3:].strip(); buf=[]
+            while i<len(lines) and lines[i].strip()!=":::":
+                if lines[i].strip(): buf.append(lines[i].strip())
+                i+=1
+            i+=1; out.append(render_container(kind,buf)); continue
+        if ln.startswith("|"):
+            rows=[]
+            while ln.startswith("|"):
+                cells=[c.strip() for c in ln.strip("|").split("|")]
+                if not all(set(c)<=set("-: ") for c in cells): rows.append(cells)
+                if i>=len(lines) or not lines[i].strip().startswith("|"): break
+                ln=lines[i].strip(); i+=1
+            out.append(render_table(rows)); continue
+        if ln.startswith("# "):
+            out.append(f'<h1 style="font-family:{SERIF};font-size:24px;line-height:1.5;color:{INDIGO};margin:12px 0 6px;">{esc(ln[2:])}</h1>')
+        elif ln.startswith("## "):
+            out.append(f'<h2 style="font-family:{SERIF};font-size:19px;color:{INDIGO};margin:30px 0 10px;border-left:4px solid {RED};padding-left:10px;">{esc(ln[3:])}</h2>')
+        elif ln.startswith("### "):
+            out.append(f'<h3 style="font-family:{SERIF};font-size:17px;color:{INDIGO};margin:22px 0 8px;">{esc(ln[4:])}</h3>')
+        elif ln=="---":
+            out.append('<hr style="border:none;border-top:1px solid #e5e0d5;margin:28px 0;">')
+        elif ln.startswith("> "):
+            out.append(render_container("quote",[ln[2:]]))
+        elif re.match(r'^(-|\d+\.)\s',ln):
+            items=[re.sub(r'^(-|\d+\.)\s','',ln)]
+            while i<len(lines) and re.match(r'^(-|\d+\.)\s',lines[i].strip()):
+                items.append(re.sub(r'^(-|\d+\.)\s','',lines[i].strip())); i+=1
+            body="".join(f'<p style="background:{CREAM};border-radius:10px;padding:8px 14px;margin:6px 0;font-size:15px;">{esc(x)}</p>' for x in items)
+            out.append(body)
+        elif ln.startswith("!["):
+            m=re.match(r'!\[(.*?)\]\((.*?)\)',ln)
+            if m:
+                out.append(f'<section style="margin:14px 0;text-align:center;"><img src="{html.escape(m.group(2))}" style="width:100%;border-radius:14px;"><p style="color:{GREY};font-size:13px;margin:6px 0 0;">{esc(m.group(1))}</p></section>')
+        elif ln.startswith("出处："):
+            out.append(f'<p style="color:{GREY};font-size:13px;line-height:1.7;">{esc(ln)}</p>')
+        else:
+            out.append(f'<p style="margin:0 0 14px;text-align:left;">{esc(ln)}</p>')
+    out.append(f'<p style="text-align:right;color:{RED};font-family:{SERIF};font-size:15px;margin-top:24px;">格物致知</p></section>')
+    return "\n".join(out)
+
+def main():
+    ap=argparse.ArgumentParser(); ap.add_argument("input"); ap.add_argument("-o","--out",required=True); ap.add_argument("--preview")
+    a=ap.parse_args()
+    frag=convert(Path(a.input).read_text(encoding="utf-8"))
+    Path(a.out).write_text(frag,encoding="utf-8")
+    if a.preview:
+        Path(a.preview).write_text('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title></head><body style="margin:0;background:#fff;">'+frag+"</body></html>",encoding="utf-8")
+    print(f"ok {a.out} {len(frag)} chars")
+if __name__=="__main__": main()
