@@ -13,7 +13,7 @@ def main():
       "容器残留": t.count(":::"),
     }
     # orphan caption: caption-like grey centered p with no img before it in file
-    if "<img" not in t and re.search(r'text-align:center;color:#5b6472',t):
+    if "<img" not in t and re.search(r'color:#5b6472;font-size:13px;margin:6px 0 0',t):
         checks["孤图注"]=1
     bad={k:v for k,v in checks.items() if v}
     print(checks)
