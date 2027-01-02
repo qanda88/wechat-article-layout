@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Markdown -> WeChat-compatible inline-styled HTML. Local only, no network."""
 import argparse, html, re, sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 INDIGO="#1e2a4a"; RED="#c0392b"; CREAM="#f7f3ea"; GREY="#5b6472"; BODY="#3f3f3f"
@@ -116,12 +117,67 @@ def convert(md):
     out.append(f'<p style="text-align:right;color:{RED};font-family:{SERIF};font-size:15px;margin-top:24px;">格物致知</p></section>')
     return "\n".join(out)
 
+VOID={"br","hr","img"}
+class LeafWrapper(HTMLParser):
+    """把裸文本节点包进 <span leaf="">，降低微信编辑器粘贴时丢样式/改结构的概率。原创实现。"""
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out=[]; self.stack=[]
+    def _attrs(self,attrs):
+        return "".join(f' {k}="{html.escape(v,quote=True)}"' if v is not None else f" {k}" for k,v in attrs)
+    def handle_starttag(self,tag,attrs):
+        self.out.append(f"<{tag}{self._attrs(attrs)}>")
+        if tag not in VOID: self.stack.append((tag,any(k=="leaf" for k,_ in attrs)))
+    def handle_startendtag(self,tag,attrs):
+        self.out.append(f"<{tag}{self._attrs(attrs)}>")
+    def handle_endtag(self,tag):
+        if tag in VOID: return
+        self.out.append(f"</{tag}>")
+        if self.stack and self.stack[-1][0]==tag: self.stack.pop()
+    def handle_data(self,data):
+        if data.strip() and not any(leaf for _,leaf in self.stack):
+            self.out.append(f'<span leaf="">{data}</span>')
+        else:
+            self.out.append(data)
+    def handle_entityref(self,name): self.out.append(f"&{name};")
+    def handle_charref(self,name): self.out.append(f"&#{name};")
+
+def wrap_leaf(fragment):
+    w=LeafWrapper(); w.feed(fragment); w.close()
+    return "".join(w.out)
+
+PREVIEW_TMPL='''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>公众号预览</title></head>
+<body style="margin:0;background:#f5f5f5;">
+<div style="position:sticky;top:0;background:#1e2a4a;padding:10px 16px;display:flex;gap:12px;align-items:center;">
+<button id="copyBtn" style="background:#c0392b;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:15px;cursor:pointer;">一键复制全文</button>
+<span id="tip" style="color:#f7f3ea;font-size:13px;">复制后粘贴到公众号编辑器；图片需在编辑器内单独上传替换</span></div>
+<div id="article" style="background:#fff;max-width:760px;margin:16px auto;padding:24px 20px;">__FRAGMENT__</div>
+<script>
+document.getElementById('copyBtn').addEventListener('click',async()=>{
+  const node=document.getElementById('article');
+  const tip=document.getElementById('tip');
+  try{
+    const item=new ClipboardItem({'text/html':new Blob([node.innerHTML],{type:'text/html'}),
+                                  'text/plain':new Blob([node.innerText],{type:'text/plain'})});
+    await navigator.clipboard.write([item]);
+    tip.textContent='已复制，去公众号编辑器粘贴';
+  }catch(e){
+    const range=document.createRange(); range.selectNodeContents(node);
+    const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    document.execCommand('copy'); sel.removeAllRanges();
+    tip.textContent='已复制（兼容模式），去公众号编辑器粘贴';
+  }
+});
+</script></body></html>'''
+
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("input"); ap.add_argument("-o","--out",required=True); ap.add_argument("--preview")
     a=ap.parse_args()
-    frag=convert(Path(a.input).read_text(encoding="utf-8"))
+    frag=wrap_leaf(convert(Path(a.input).read_text(encoding="utf-8")))
     Path(a.out).write_text(frag,encoding="utf-8")
     if a.preview:
-        Path(a.preview).write_text('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title></head><body style="margin:0;background:#fff;">'+frag+"</body></html>",encoding="utf-8")
+        # 预览页仅供本地打开复制，含按钮与脚本；校验门校验的是文章片段，不要校验预览页
+        Path(a.preview).write_text(PREVIEW_TMPL.replace("__FRAGMENT__",frag),encoding="utf-8")
     print(f"ok {a.out} {len(frag)} chars")
 if __name__=="__main__": main()
